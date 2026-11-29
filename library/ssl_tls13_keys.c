@@ -346,7 +346,9 @@ static int ssl_tls13_derive_secret_with_prefix(
     int use_dtls13_prefix)
 {
     int ret;
-    unsigned char hashed_context[PSA_HASH_MAX_SIZE];
+    /* Zero-initialised so that a zero-length "already hashed" context (as
+     * used by the KeyUpdate traffic secret) is well defined. */
+    unsigned char hashed_context[PSA_HASH_MAX_SIZE] = { 0 };
     if (ctx_hashed == MBEDTLS_SSL_TLS1_3_CONTEXT_UNHASHED) {
         psa_status_t status = PSA_ERROR_CORRUPTION_DETECTED;
 
@@ -2124,6 +2126,14 @@ exit:
  * Derives the next-generation application traffic secret:
  *   secret_N+1 = HKDF-Expand-Label(secret_N, "traffic upd", "", hash_len)
  *
+ * Note that this is a plain HKDF-Expand-Label with an *empty* context, not a
+ * Derive-Secret over an empty transcript: the context field of HkdfLabel must
+ * be zero bytes long, not Hash(""). The context is therefore passed as
+ * "already hashed" with length 0 so that ssl_tls13_derive_secret_with_prefix()
+ * does not run the hash function over it. (With CONTEXT_UNHASHED the helper
+ * produced HKDF-Expand-Label(secret_N, "traffic upd", Hash(""), hash_len),
+ * which no other DTLS 1.3 implementation accepts after a KeyUpdate.)
+ *
  * The caller must supply a buffer of at least hash_len bytes for new_secret.
  * On success the old secret in new_secret is overwritten.
  */
@@ -2134,12 +2144,14 @@ int mbedtls_ssl_tls13_update_traffic_secret(
     size_t secret_len,
     int use_dtls13_prefix)
 {
+    static const unsigned char empty_context[1] = { 0 };
+
     return ssl_tls13_derive_secret_with_prefix(
         hash_alg,
         secret_N, secret_len,
         MBEDTLS_SSL_TLS1_3_LBL_WITH_LEN(traffic_upd),
-        NULL, 0,
-        MBEDTLS_SSL_TLS1_3_CONTEXT_UNHASHED,
+        empty_context, 0,
+        MBEDTLS_SSL_TLS1_3_CONTEXT_HASHED,
         secret_N1, secret_len,
         use_dtls13_prefix);
 }
